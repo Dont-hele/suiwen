@@ -1,0 +1,9 @@
+{
+  "display_name": "随文",
+  "loading_order": 120,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "author": "肉虫雀食肉",
+  "version": "1.0.0"
+}
