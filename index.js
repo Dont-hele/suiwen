@@ -549,6 +549,7 @@ function openBatch() {
   b.light=light;themeButton(light,root);
   head.append(title,light,action('关闭',closeBatch));
   const content=el('div',undefined,'sw-scroll'), bar=el('footer'), notice=el('div');
+  b.notice=notice;
   notice.setAttribute('role','status');
   root.append(head,content,notice,bar);
   const editor=el('div'), preview=el('article',undefined,'sw-preview');
@@ -564,7 +565,7 @@ function openBatch() {
   function refilter(){visible=messages.filter(m=>m.role==='ai' || (includeUser && m.role==='user'));}
   function refreshFloors(manual) {
     let next;
-    try {next=readFloors();} catch(e){notice.textContent=e.message;return;}
+    try {next=readFloors();} catch(e){feedback(e.message,'warning');return;}
     const old=new Map();
     if(selected.size)for(const m of messages)if(selected.has(m.id))old.set(m.id,m);
     const size=selected.size;
@@ -573,7 +574,7 @@ function openBatch() {
     if(size)for(const m of next)if(old.get(m.id)?.role===m.role && old.get(m.id)?.text===m.text)selected.add(m.id);
     refilter();
     renderFloors();
-    if(manual) notice.textContent='已重新读取 '+next.length+' 楼'+(size!==selected.size?'，有变动的已选楼层请重新勾选':'');
+    if(manual) feedback('已重新读取 '+next.length+' 楼'+(size!==selected.size?'，有变动的已选楼层请重新勾选':''));
   }
   const jump=el('select');
   jump.setAttribute('aria-label','跳到页码');
@@ -633,15 +634,15 @@ function openBatch() {
     const item=presets.find(p=>p.name===pick.value);
     if(!item)return;
     rules=item.rules.map(r=>({...r}));label.value=item.name;saveSetting('rules',rules);
-    drawRules();notice.textContent='已载入「'+item.name+'」';
+    drawRules();feedback('已载入「'+item.name+'」','success');
   };
   sets.append(el('strong','正则预设套组'),pick,label,action('保存套组',()=>{
-    const name=label.value.trim();if(!name){notice.textContent='请先填写套组名称';return;}
+    const name=label.value.trim();if(!name){feedback('请先填写套组名称','warning');return;}
     const existing=presets.find(p=>p.name===name);
     if(existing && !host.confirm('覆盖已保存的「'+name+'」？'))return;
     const snapshot=rules.map(r=>({...r}));
     if(existing)existing.rules=snapshot;else presets.push({name,rules:snapshot});
-    saveSetting('ruleSets',presets);saveSetting('rules',rules);listSets(name);notice.textContent='已保存「'+name+'」';
+    saveSetting('ruleSets',presets);saveSetting('rules',rules);listSets(name);feedback('已保存「'+name+'」','success');
   }));
   editor.append(sets,modules);
   function drawRules(){
@@ -686,7 +687,7 @@ function openBatch() {
       b.reader=api.attachReader({id:'suiwen-preview',root:preview,message:'.sw-entry',text:'.sw-body',
         mesId:node=>node.dataset.floor,context:()=>host.BookExcerpt?.getContext?.() || null,
         jump:note=>{const entry=Array.from(preview.children).find(n=>n.dataset.floor===String(note.msgId));entry?.scrollIntoView({block:'center'});}});
-    } catch { notice.textContent='书摘连接失败，仍可复制或导出。'; }
+    } catch { feedback('书摘连接失败，仍可复制或导出。','warning'); }
   }
   b.wireReader=wireReader;host.addEventListener('book-excerpt:ready',wireReader);
   function present() {
@@ -703,9 +704,9 @@ function openBatch() {
       catch {
         const field=el('textarea');field.value=result;root.append(field);field.select();
         let ok=false;try{ok=doc.execCommand('copy');}catch{}finally{field.remove();}
-        if(!ok){notice.textContent='复制未获授权，可以导出 TXT。';return;}
+        if(!ok){feedback('复制未获授权，可以导出 TXT。','warning');return;}
       }
-      notice.textContent='已复制';
+      feedback('已复制','success');
     });
     const all=action('全选',()=>{
       const bodies=preview.querySelectorAll('.sw-body');
@@ -724,23 +725,23 @@ function openBatch() {
   }
   function generate() {
     const chosen=visible.filter(m=>selected.has(m.id));
-    if(!chosen.length){notice.textContent='请先勾选楼层';return;}
+    if(!chosen.length){feedback('请先勾选楼层','warning');return;}
     saveSetting('rules',rules);
     if (!rules.some(r=>r.pattern.trim())) {output=processFloors({messages:chosen,rules:[]});return finish();}
     // 自定义正则放在独立线程；异常慢的表达式不会锁住酒馆界面。
     const code='const run='+processFloors.toString()+';onmessage=e=>{try{postMessage({out:run(e.data)})}catch(err){postMessage({error:err.message})}}';
     const url=host.URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
     let worker;
-    try {worker=new host.Worker(url);}catch{host.URL.revokeObjectURL(url);notice.textContent='浏览器阻止了正则处理线程';return;}
+    try {worker=new host.Worker(url);}catch{host.URL.revokeObjectURL(url);feedback('浏览器阻止了正则处理线程','warning');return;}
     const timer=host.setTimeout(()=>fail('正则处理超时，请缩小范围或修改表达式'),5000);
     function stop(){host.clearTimeout(timer);worker.terminate();host.URL.revokeObjectURL(url);b.stopWork=null;editor.inert=false;}
-    function fail(msg){if(batch!==b || b.stopWork!==stop)return;stop();edit();notice.textContent=msg;}
+    function fail(msg){if(batch!==b || b.stopWork!==stop)return;stop();edit();feedback(msg,'warning');}
     b.stopWork=stop;editor.inert=true;notice.textContent='正在生成预览…';bar.replaceChildren();
     worker.onerror=()=>fail('正则处理失败，请检查表达式');
-    worker.onmessage=e=>{if(batch!==b || b.stopWork!==stop)return;stop();if(e.data.error){edit();notice.textContent=e.data.error;return;}output=e.data.out;finish();};
+    worker.onmessage=e=>{if(batch!==b || b.stopWork!==stop)return;stop();if(e.data.error){edit();feedback(e.data.error,'warning');return;}output=e.data.out;finish();};
     try { worker.postMessage({messages:chosen,rules}); } catch { fail('无法启动正则处理，请重试'); }
   }
-  function finish(){if(!output.length){edit();notice.textContent='处理后没有内容，请调整规则或楼层';return;}present();}
+  function finish(){if(!output.length){edit();feedback('处理后没有内容，请调整规则或楼层','warning');return;}present();}
   edit();refreshFloors(false);if(pinned)open(root);
 }
 
@@ -817,6 +818,28 @@ function contextAt(el) {
   return editableRoot(el) || el.closest('.sw-preview,#chat,dialog,[role="dialog"]') || doc.body;
 }
 
+// CM6 在滚动时会卸载屏外行。标记保存文档位置，不持有渲染行的 DOM Range。
+function cmEditor(el) {
+  const content = el?.closest('.cm-content');
+  if (!content) return null;
+  const view = content.cmTile?.root?.view || content.cmView?.rootView?.view || content.cmView?.view;
+  return view?.contentDOM === content && view.state?.selection?.main &&
+    typeof view.posAtDOM === 'function' && typeof view.dispatch === 'function' &&
+    typeof view.state.sliceDoc === 'function' ? view : null;
+}
+
+function cmSelection(view, start, end) {
+  return end > start ? {root:view.contentDOM, view, doc:view.state.doc, start, end} : null;
+}
+
+function markedField(active) {
+  // 安卓编辑弹窗可短暂接管焦点。只允许同一弹窗中的原输入框继续当前摘录。
+  if (!active || active === doc.body || active.isContentEditable || active.matches('input,textarea,button,select')) return null;
+  const field = marks.find(m => m && !m.range && !m.view)?.root;
+  const popup = field?.closest('dialog,[role="dialog"],.popup,#completion_prompt_manager_popup,.drawer-content');
+  return popup?.contains(active) && active.contains(field) && field.isConnected ? field : null;
+}
+
 function nativeSelection(snapshot = true) {
   const field = doc.activeElement;
   if(field?.closest('.sw-toolbox'))return null;
@@ -826,10 +849,30 @@ function nativeSelection(snapshot = true) {
     return start != null && end > start ? {root:field, start, end, value:field.value} : null;
   }
   const sel = host.getSelection();
-  if (!sel?.rangeCount || sel.isCollapsed) return null;
+  const view = cmEditor(field);
+  if (!sel?.rangeCount || sel.isCollapsed) {
+    if (view) {
+      const {from, to} = view.state.selection.main;
+      return cmSelection(view, from, to);
+    }
+    const prior = markedField(field);
+    if (prior && prior.selectionEnd > prior.selectionStart)
+      return {root:prior, start:prior.selectionStart, end:prior.selectionEnd, value:prior.value};
+    return null;
+  }
   const range = sel.getRangeAt(0);
   const a = elementOf(range.startContainer), b = elementOf(range.endContainer);
   if (!a || !b || a.closest('.sw-toolbox') || b.closest('.sw-toolbox') || panel?.contains(a) || panel?.contains(b)) return null;
+  const editor = cmEditor(a);
+  if (editor) {
+    if (!editor.contentDOM.contains(b)) return null;
+    try {
+      return cmSelection(editor, editor.posAtDOM(range.startContainer,range.startOffset),
+        editor.posAtDOM(range.endContainer,range.endOffset));
+    } catch {
+      return null;
+    }
+  }
   const root = contextAt(a);
   if (contextAt(b) !== root) return null;
   return {root, range:snapshot ? range.cloneRange() : range};
@@ -837,6 +880,7 @@ function nativeSelection(snapshot = true) {
 
 function same(a, b) {
   if (!a || !b || a.root !== b.root) return false;
+  if (a.view || b.view) return a.view === b.view && a.doc === b.doc && a.start === b.start && a.end === b.end;
   if (!a.range) return a.start === b.start && a.end === b.end && a.value === b.value;
   return !!b.range && !a.range.compareBoundaryPoints(0,b.range) && !a.range.compareBoundaryPoints(2,b.range);
 }
@@ -844,6 +888,7 @@ function same(a, b) {
 function valid(mark) {
   if (!mark) return true;
   if (!mark.root.isConnected) return false;
+  if (mark.view) return mark.view.state.doc === mark.doc && cmEditor(mark.root) === mark.view;
   return mark.range ? !mark.range.collapsed && mark.root.contains(mark.range.commonAncestorContainer) : mark.root.value === mark.value;
 }
 
@@ -858,19 +903,35 @@ function combined() {
 
 function canShow(s) {
   const active = doc.activeElement;
+  if (!s.range && !s.view && markedField(active) === s.root) return true;
   if (s.root.isContentEditable || !s.range) return active === s.root || s.root.contains(active);
   return !active?.matches('input,textarea') && !active?.isContentEditable;
 }
 
 function showSelection(s) {
   if (!canShow(s)) return;
-  if (s.range) select(s.range);
+  if (s.view) {
+    const {from,to} = s.view.state.selection.main;
+    if (from !== s.start || to !== s.end) s.view.dispatch({selection:{anchor:s.start,head:s.end}});
+  } else if (s.range) select(s.range);
   else if (s.root.selectionStart !== s.start || s.root.selectionEnd !== s.end) s.root.setSelectionRange(s.start,s.end);
 }
 
-function update(message) {
-  status.textContent = message || (marks[0] && !marks[1] ? '开头已记下' : marks[1] && !marks[0] ? '结尾已记下' : '');
-  status.hidden = !status.textContent;
+function feedback(message, kind = 'info') {
+  const toast = host.toastr;
+  if (typeof toast?.[kind] === 'function') {
+    toast[kind](message, undefined, {escapeHtml:true});
+  } else if (batch?.notice) {
+    batch.notice.textContent = message;
+  } else if (status) {
+    status.textContent = message;
+    status.hidden = false;
+  }
+}
+
+function update(message, kind = 'warning') {
+  status.hidden = true;
+  if (message) feedback(message,kind);
   copyButton.hidden = false;
   for(const btn of panel.querySelectorAll('.sw-sector')){
     btn.hidden=hiddenActions.has(btn.dataset.action) && optionalActions.includes(btn.dataset.action);
@@ -883,10 +944,11 @@ function update(message) {
 function mark(index, s) {
   if (!s || !valid(s)) return update('请先长按或拖选一段文字');
   if (marks.some(m => !valid(m))) reset();
+  const confirmation = index === 0 ? '开头已记下' : '结尾已记下';
   if (same(s,marks[index])) {
     const full = combined();
     if (full) showSelection(full);
-    return update();
+    return update(confirmation,'success');
   }
   const other = marks[1-index];
   if (other && other.root !== s.root) return update('请在同一文本区域标记两端，或撤销后重选');
@@ -901,14 +963,14 @@ function mark(index, s) {
   marks[index] = s;
   const full = combined();
   if (full) showSelection(full);
-  update();
+  update(full ? confirmation+'，已选中区间' : confirmation,'success');
 }
 
 function undo() {
   marks = history.pop() || [null,null];
   const s = combined() || marks.find(Boolean);
   if (s && valid(s)) showSelection(s);
-  update();
+  update('已撤销上一次标记','info');
 }
 
 function reset() {
@@ -920,7 +982,8 @@ function reset() {
 let hadSelection = false;
 function finishSelection() {
   const s = nativeSelection(false);
-  if (s?.range) host.getSelection().removeAllRanges();
+  if (s?.view) s.view.dispatch({selection:{anchor:s.view.state.selection.main.head}});
+  else if (s?.range) host.getSelection().removeAllRanges();
   else if (s) {
     const caret = s.root.selectionDirection === 'backward' ? s.start : s.end;
     s.root.setSelectionRange(caret,caret);
@@ -955,6 +1018,7 @@ function textOf(s) {
     }
     return parts.join('\n\n');
   }
+  if (s.view) return s.view.state.sliceDoc(s.start,s.end);
   return s.range ? getText(s.range) : s.root.value.slice(s.start,s.end);
 }
 
@@ -985,7 +1049,10 @@ async function copy(selected = nativeSelection()) {
   if (host.navigator.clipboard?.writeText) {
     try {
       await host.navigator.clipboard.writeText(text);
-      if (stillCurrent()) finishSelection();
+      if (stillCurrent()) {
+        feedback('已复制','success');
+        finishSelection();
+      }
       return;
     } catch {
       if (!stillCurrent()) return;
@@ -994,7 +1061,10 @@ async function copy(selected = nativeSelection()) {
   try {
     pendingText = text;
     if (doc.execCommand('copy')) {
-      if (stillCurrent()) finishSelection();
+      if (stillCurrent()) {
+        feedback('已复制','success');
+        finishSelection();
+      }
       return;
     }
   } catch {} finally { pendingText = null; }
